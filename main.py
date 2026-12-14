@@ -1,229 +1,184 @@
+"""Run audio processing, transcription, analysis, and meeting search."""
+
+from __future__ import annotations
+
+import time
+import uuid
+
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from utils.audio_processor import process_input
-from core.transcriber import transcribe_all
+from utils.audio_processor import process_input, cleanup_chunks, _wav_duration_sec
+from core.transcriber import (
+    transcribe_all,
+    segments_to_text,
+    segments_to_timestamped_text,
+)
 from core.summarizer import summarize, generate_title
 from core.extractor import (
     extract_action_items,
     extract_key_decisions,
-    extract_questions
+    extract_questions,
+    MeetingExtractions,
 )
 from core.rag_engine import build_rag_chain, ask_question
 
 
-# --------------------------------------------------
-# PIPELINE FUNCTION
-# --------------------------------------------------
+# Pipeline
 
 def run_pipeline(
     source: str,
     language: str = "English",
-    progress_callback=None
+    progress_callback=None,
 ) -> dict:
-
-    print("\nStarting AI Video Assistant")
+    """Process a recording and return its transcript, analysis, and search chain."""
+    print("\nStarting AI Meeting Intelligence Platform")
     print("=" * 60)
 
-    # Progress update helper
-    def update_progress(message: str, progress: float):
+    pipeline_start = time.perf_counter()
 
-        print(f"[{int(progress * 100)}%] {message}")
-
+    def update(message: str, progress: float):
+        print(f"[{int(progress * 100):3d}%] {message}")
         if progress_callback:
             progress_callback(message, progress)
 
-    # --------------------------------------------------
-    # 1. AUDIO PROCESSING
-    # --------------------------------------------------
+    # Assign a unique ID for this meeting so every component is isolated
+    meeting_id = str(uuid.uuid4())
+    video_url = source if (source.startswith("http://") or source.startswith("https://")) else None
+    print(f"Meeting ID: {meeting_id}")
 
-    update_progress(
-        "Processing input and downloading audio...",
-        0.10
-    )
-
-    chunks = process_input(source)
-
+    # Prepare the audio.
+    update("Processing input and downloading audio…", 0.05)
+    chunks = process_input(source, language=language)
     if not chunks:
         raise ValueError("No audio chunks were generated from the input.")
 
-    # --------------------------------------------------
-    # 2. TRANSCRIPTION
-    # --------------------------------------------------
-
-    update_progress(
-        "Transcribing audio using Whisper...",
-        0.25
-    )
-
-    transcript = transcribe_all(
+    # Transcribe the recording.
+    update("Transcribing audio…", 0.20)
+    segments = transcribe_all(
         chunks,
-        language=language
+        language=language,
     )
 
-    if not transcript or not transcript.strip():
-        raise ValueError("Transcription returned empty text.")
+    if not segments:
+        raise ValueError("Transcription returned no segments.")
 
-    print(
-        f"\nRaw transcript (first 300 characters): "
-        f"{transcript[:300]}"
-    )
+    # Remove temporary audio slices.
+    cleanup_chunks(chunks)
 
-    # --------------------------------------------------
-    # 3. TITLE GENERATION
-    # --------------------------------------------------
+    # Keep both plain and timestamped transcript forms.
+    transcript = segments_to_text(segments)
+    timestamped_transcript = segments_to_timestamped_text(segments)
 
-    update_progress(
-        "Generating video title...",
-        0.40
-    )
+    if not transcript.strip():
+        raise ValueError("Transcription produced empty text.")
 
-    title = generate_title(transcript)
+    print(f"\nTranscript preview (first 300 chars): {transcript[:300]}\n")
 
-    # --------------------------------------------------
-    # 4. SUMMARIZATION
-    # --------------------------------------------------
+    # Generate a title.
+    update("Generating meeting title…", 0.35)
+    title = generate_title(timestamped_transcript)
 
-    update_progress(
-        "Generating video summary...",
-        0.52
-    )
+    # Summarize the meeting.
+    update("Generating structured meeting minutes…", 0.48)
+    summary = summarize(timestamped_transcript)
 
-    summary = summarize(transcript)
-
-    # --------------------------------------------------
-    # 5. ACTION ITEM EXTRACTION
-    # --------------------------------------------------
-
-    update_progress(
-        "Extracting action items...",
-        0.65
-    )
-
+    # Extract action items.
+    update("Extracting action items…", 0.62)
     action_items = extract_action_items(transcript)
 
-    # --------------------------------------------------
-    # 6. DECISION EXTRACTION
-    # --------------------------------------------------
+    # Extract decisions.
+    update("Extracting key decisions…", 0.72)
+    key_decisions = extract_key_decisions(transcript)
 
-    update_progress(
-        "Extracting key decisions...",
-        0.75
+    # Find unanswered questions.
+    update("Identifying unresolved questions…", 0.82)
+    open_questions = extract_questions(transcript)
+
+    # Build the meeting's search index.
+    update("Building vector database and initialising RAG…", 0.92)
+    rag_chain = build_rag_chain(
+        segments,
+        meeting_id=meeting_id,
+        video_url=video_url,
     )
 
-    decisions = extract_key_decisions(transcript)
-
-    # --------------------------------------------------
-    # 7. OPEN QUESTION EXTRACTION
-    # --------------------------------------------------
-
-    update_progress(
-        "Identifying unresolved questions...",
-        0.85
-    )
-
-    questions = extract_questions(transcript)
-
-    # --------------------------------------------------
-    # 8. VECTOR STORE + RAG
-    # --------------------------------------------------
-
-    update_progress(
-        "Building vector database and initializing RAG...",
-        0.95
-    )
-
-    rag_chain = build_rag_chain(transcript)
-
-    # --------------------------------------------------
-    # 9. PIPELINE COMPLETION
-    # --------------------------------------------------
-
-    update_progress(
-        "Pipeline completed successfully!",
-        1.0
-    )
-
-    print("\nAI Video Assistant pipeline completed.")
+    # Finish and return results.
+    elapsed = round(time.perf_counter() - pipeline_start, 1)
+    update(f"Pipeline completed in {elapsed}s!", 1.0)
+    print("\nAI Meeting Intelligence Platform — pipeline complete.")
     print("=" * 60)
 
     return {
+        "meeting_id": meeting_id,
         "title": title,
         "transcript": transcript,
+        "timestamped_transcript": timestamped_transcript,
+        "segments": segments,
         "summary": summary,
-        "action_items": action_items,
-        "key_decisions": decisions,
-        "open_questions": questions,
+        "action_items": action_items,          # List[ActionItem]
+        "key_decisions": key_decisions,         # List[KeyDecision]
+        "open_questions": open_questions,       # List[OpenQuestion]
         "rag_chain": rag_chain,
+        "video_url": video_url,
+        "processing_time_sec": elapsed,
     }
 
 
-# --------------------------------------------------
-# CLI ENTRY POINT
-# --------------------------------------------------
+# Command-line entry point
 
 if __name__ == "__main__":
 
-    source = input(
-        "Enter YouTube URL or local file path: "
-    ).strip()
-
-    language = input(
-        "Language (English/Hinglish): "
-    ).strip() or "English"
-
+    source = input("Enter YouTube URL or local file path: ").strip()
+    language = input("Language (English / Hinglish) [English]: ").strip() or "English"
     try:
-
         result = run_pipeline(
             source=source,
-            language=language
+            language=language,
         )
 
         print("\n" + "=" * 60)
+        print(f"📌  Title:          {result['title']}")
+        print(f"🆔  Meeting ID:     {result['meeting_id']}")
+        print(f"⏱️   Processed in:   {result['processing_time_sec']}s")
 
-        print(f"📌 Title: {result['title']}")
+        print(f"\n📋  Summary:\n{result['summary']}")
 
-        print(f"\n📋 Summary:\n{result['summary']}")
+        print("\n✅  Action Items:")
+        for item in result["action_items"]:
+            owner = f" — {item.owner}" if item.owner != "Unknown" else ""
+            deadline = f" (by {item.deadline})" if item.deadline != "Not specified" else ""
+            ts = f" [{item.source_timestamp}]" if item.source_timestamp != "unknown" else ""
+            print(f"  • {item.task}{owner}{deadline}{ts}")
 
-        print(f"\n✅ Action Items:\n{result['action_items']}")
+        print("\n🔑  Key Decisions:")
+        for dec in result["key_decisions"]:
+            ts = f" [{dec.source_timestamp}]" if dec.source_timestamp != "unknown" else ""
+            print(f"  • {dec.decision}{ts}")
 
-        print(f"\n🔑 Key Decisions:\n{result['key_decisions']}")
-
-        print(f"\n❓ Open Questions:\n{result['open_questions']}")
+        print("\n❓  Open Questions:")
+        for q in result["open_questions"]:
+            ts = f" [{q.source_timestamp}]" if q.source_timestamp != "unknown" else ""
+            print(f"  • {q.question}{ts}")
 
         print("=" * 60)
 
-        # ------------------------------------------
-        # INTERACTIVE RAG CHAT
-        # ------------------------------------------
-
-        print(
-            "\n💬 Chat with your video "
-            "(type 'exit' to quit)\n"
-        )
-
+        # Interactive RAG chat
+        print("\n💬  Chat with your meeting (type 'exit' to quit)\n")
         rag_chain = result["rag_chain"]
 
         while True:
-
             question = input("You: ").strip()
-
-            if question.lower() in ["exit", "quit", "q"]:
-                print("👋 Goodbye!")
+            if question.lower() in {"exit", "quit", "q"}:
+                print("👋  Goodbye!")
                 break
-
             if not question:
                 continue
+            answer = ask_question(rag_chain, question)
+            print(f"\n🤖  Assistant: {answer}\n")
 
-            answer = ask_question(
-                rag_chain,
-                question
-            )
-
-            print(f"\n🤖 Assistant: {answer}\n")
-
-    except Exception as e:
-
-        print(f"\n❌ Pipeline Error: {e}")
+    except Exception as exc:
+        print(f"\n❌  Pipeline Error: {exc}")
+        raise
