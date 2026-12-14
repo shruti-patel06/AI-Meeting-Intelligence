@@ -1,45 +1,43 @@
-# ── AI Meeting Assistant ── requirements.txt ──────────────────────────────────
-# Python >= 3.10 recommended
 
-# ── Audio / Video acquisition ─────────────────────────────────────────────────
-yt-dlp                  # Download audio from YouTube URLs
-pydub                     # Audio file manipulation / format conversion
-ffmpeg-python              # FFmpeg bindings (FFmpeg binary must be installed separately)
-audioop-lts
+# Audio / Video Acquisition
+yt-dlp
+pydub
+ffmpeg-python
 
-# ── Speech-to-Text (local Whisper) ────────────────────────────────────────────
-openai-whisper             # OpenAI Whisper (runs locally)
-torch                      # PyTorch backend for Whisper
-torchaudio                # Audio utilities for PyTorch
+# Speech-to-Text
+openai-whisper
 
-# ── Translation (Hindi → English) ─────────────────────────────────────────────
-deep-translator           # Lightweight translation wrapper (Google backend)
-
-# ── LLM Orchestration — LangChain LCEL  ──────────────────────────────
+# LLM Orchestration
 langchain
 langchain-core
 langchain-community
-langchain-groq        # LangChain wrapper for Groq API
-langchain_chroma
+langchain-groq
+langchain-text-splitters
 
-# ── RAG Pipeline ──────────────────────────────────────────────────────────────
-chromadb                   # Local vector store
-sentence-transformers      # HuggingFace embedding models
-langchain-huggingface      # LangChain ↔ HuggingFace embeddings bridge
-huggingface-hub           # Model downloading from HuggingFace Hub
-tiktoken                  # Token counting for text splitting
+# Structured Outputs
+pydantic
 
-# ── Streamlit UI ──────────────────────────────────────────────────────────────
+# RAG Pipeline
+chromadb
+langchain-chroma
+sentence-transformers
+langchain-huggingface
+huggingface-hub
+tiktoken
+
+# Evaluation
+jiwer
+
+# Streamlit UI
 streamlit
-streamlit-extras           # Additional Streamlit widgets / utilities
-watchdog                   # File-change watcher (improves Streamlit hot-reload)
+watchdog
 
-# ── PDF & TXT Export ──────────────────────────────────────────────────────────
-reportlab                  # PDF generation
-fpdf2                     # Lightweight alternative PDF library
-
-# ── Utilities ─────────────────────────────────────────────────────────────────
-python-dotenv              # Load API keys from .env
+# Utilities
+python-dotenv
 numpy
-tqdm                      # Progress bars
+tqdm
 requests
+
+# PDF / TXT Export
+reportlab
+fpdf2

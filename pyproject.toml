@@ -1,9 +1,9 @@
 [project]
 name = "ai-video-assistant"
 version = "0.1.0"
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
-    "audioop-lts>=0.2.2",
+    "jiwer>=4.0.0",
     "pydub>=0.25.1",
     "python-dotenv>=1.2.4",
     "yt-dlp[default]>=2026.11.23",
