@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
 
 # Environment variables
 .env
@@ -32,3 +33,5 @@ notes.txt
 sample.txt
 notes.md
 vector_db/
+tests/
+benchmark_results.json
