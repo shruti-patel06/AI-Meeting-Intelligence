@@ -50,19 +50,14 @@ The app accepts a local audio/video file or YouTube link, transcribes English wi
 
 Using `tiktoken` with the `o200k_harmony` encoding, timestamp-aware compression reduced one 2,829-segment transcript from 50,306 to 25,732 tokens, a 48.85% reduction. The benchmark verifies that all spoken content remains in order. This measures transcript input tokens and excludes prompt and generated-output tokens.
 
-```mermaid
-flowchart LR
-    A[YouTube or local file] --> B[Download and convert audio]
-    B --> C{Language}
-    C -->|English| D[Whisper]
-    C -->|Hinglish| E[Sarvam API slices]
-    D --> F[Timestamped transcript]
-    E --> F
-    F --> G[Groq: title, summary, and meeting details]
-    F --> H[Embeddings and ChromaDB]
-    H --> I[Question retrieval]
-    I --> J[Groq answer with timestamp]
-```
+### Processing flow
+
+1. **Input** — YouTube link or local audio/video file.
+2. **Audio preparation** — Download or convert the source into a mono 16 kHz WAV.
+3. **Transcription** — Whisper handles English, while Sarvam AI handles Hinglish slices.
+4. **Meeting analysis** — Groq generates the title, minutes, action items, decisions and open questions.
+5. **Search index** — Timestamped transcript chunks are embedded in ChromaDB.
+6. **Questions** — RAG retrieves relevant transcript passages and returns an answer with a timestamp.
 
 ## Trade-offs
 
