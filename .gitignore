@@ -33,5 +33,8 @@ notes.txt
 sample.txt
 notes.md
 vector_db/
-tests/
+tests/*
+!tests/test_extraction.py
+!tests/test_audio_pipeline.py
 benchmark_results.json
+.rederive/

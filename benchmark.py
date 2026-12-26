@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import os
 import time
 from datetime import datetime
@@ -73,13 +74,6 @@ def _audio_duration(source: str) -> float:
     except (EOFError, ImportError, OSError, ValueError):
         return 0.0
 
-
-def _token_estimate(text: str) -> int:
-    """Rough token count: words * 1.3 (no tiktoken dependency)."""
-    return int(len(text.split()) * 1.3)
-
-
-# Benchmark stages
 
 def bench_transcription_wer(
     segments,
@@ -183,26 +177,35 @@ def bench_processing_speed(
 def bench_token_compression(segments) -> Dict:
     """Measure token reduction from timestamped transcript compression."""
     timestamped = segments_to_timestamped_text(segments)
-    compressed = compress_timestamped_transcript(timestamped, char_limit=6000)
+    compressed = compress_timestamped_transcript(timestamped)
 
-    orig_tokens = _token_estimate(timestamped)
-    comp_tokens = _token_estimate(compressed)
+    import tiktoken
+    encoding = tiktoken.get_encoding("o200k_harmony")
+    spoken = re.sub(r"(?m)^\[\d{2,}:\d{2}:\d{2}\.\d+\] ", "", timestamped)
+    retained = re.sub(r"(?m)^\[\d{2,}:\d{2}\] ", "", compressed)
+    if spoken.split() != retained.split():
+        raise ValueError("Transcript content changed during compression")
+    orig_tokens = len(encoding.encode_ordinary(timestamped))
+    comp_tokens = len(encoding.encode_ordinary(compressed))
     reduction   = orig_tokens - comp_tokens
-    ratio       = comp_tokens / orig_tokens if orig_tokens else 0
+    ratio       = comp_tokens / orig_tokens if orig_tokens else 1
 
     result = {
+        "encoding": encoding.name,
+        "content_verified": True,
+        "timestamp_count": len(compressed.splitlines()),
         "original_chars":        len(timestamped),
         "compressed_chars":      len(compressed),
-        "original_tokens_est":   orig_tokens,
-        "compressed_tokens_est": comp_tokens,
+        "original_tokens":   orig_tokens,
+        "compressed_tokens": comp_tokens,
         "token_reduction":       reduction,
         "reduction_percent":     round((1 - ratio) * 100, 2),
         "compression_ratio":     round(ratio, 3),
     }
 
-    print(f"  Original tokens (est):   {orig_tokens:,}")
-    print(f"  Compressed tokens (est): {comp_tokens:,}")
-    print(f"  Reduction:               {result['reduction_percent']}%")
+    print(f"  Original tokens:   {orig_tokens:,}")
+    print(f"  Timestamp-aware tokens: {comp_tokens:,}")
+    print(f"  Reduction: {result['reduction_percent']}%")
     return result
 
 
@@ -300,11 +303,8 @@ def print_resume_bullets(results: Dict) -> None:
 
     # Bullet 2 — token compression
     if comp:
-        print(f"• Reduced LLM input tokens by {comp['reduction_percent']}% "
-              f"({comp['original_tokens_est']:,} → {comp['compressed_tokens_est']:,}) "
-              f"via timestamped-transcript compression (consecutive-segment merging, "
-              f"timestamp truncation), keeping every summarisation call within Groq's "
-              f"free-tier 8K TPM limit.\n")
+        print(f"Transcript tokens ({comp['encoding']}): {comp['original_tokens']:,} original, "
+              f"{comp['compressed_tokens']:,} with periodic timestamps.")
 
     # Bullet 3 — RAG retrieval
     if rag:
