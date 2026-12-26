@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 import time
+import hashlib
+import json
+import tempfile
 from dataclasses import dataclass
 from typing import List
 
@@ -184,6 +187,7 @@ def transcribe_sarvam_chunks(chunks: list) -> List[TranscriptSegment]:
 def transcribe_all(
     chunks: list,
     language: str = "english",
+    progress_callback=None,
 ) -> List[TranscriptSegment]:
     """Transcribe prepared audio chunks and return timestamped segments."""
     # Support callers that pass file paths instead of descriptors.
@@ -207,7 +211,54 @@ def transcribe_all(
     else:
         # Whisper processes the complete WAV in one call.
         wav_path = normalised[0]["path"]
+        if progress_callback:
+            progress_callback("Checking for a saved transcript…")
+        cache_path = _transcript_cache_path(wav_path)
+        try:
+            with open(cache_path, encoding="utf-8") as handle:
+                saved = json.load(handle)
+            cached = [TranscriptSegment(**item) for item in saved]
+            if cached and all(
+                isinstance(item.text, str) and item.start >= 0 and item.end >= item.start
+                for item in cached
+            ):
+                if progress_callback:
+                    progress_callback("Reusing the saved transcript for this audio and Whisper configuration.")
+                return cached
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        if progress_callback:
+            progress_callback(f"Transcribing with Whisper '{WHISPER_MODEL}' (first use may load/download the model)…")
         all_segments = transcribe_whisper(wav_path)
+        if all_segments:
+            temp_path = None
+            try:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=os.path.dirname(cache_path),
+                    suffix=".tmp", delete=False,
+                ) as handle:
+                    temp_path = handle.name
+                    json.dump([item.to_dict() for item in all_segments], handle)
+                os.replace(temp_path, cache_path)
+            except OSError as exc:
+                print(f"[transcriber] Could not save transcript cache: {exc}")
+            finally:
+                if temp_path and os.path.exists(temp_path):
+                    os.remove(temp_path)
 
     print(f"[transcriber] Done — {len(all_segments)} segment(s).")
     return all_segments
+
+
+def _transcript_cache_path(wav_path: str) -> str:
+    """Key by complete audio content and transcription settings, not filename."""
+    from importlib.metadata import version
+    settings = ("transcript-v1", version("openai-whisper"), WHISPER_MODEL,
+                WHISPER_BEAM_SIZE, WHISPER_NO_SPEECH_THRESHOLD)
+    digest = hashlib.sha256(repr(settings).encode())
+    with open(wav_path, "rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(root, "downloades", ".cache", "transcripts", digest.hexdigest() + ".json")

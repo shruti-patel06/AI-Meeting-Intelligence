@@ -15,7 +15,7 @@ from pydub import AudioSegment
 
 
 # Audio directories
-DOWNLOAD_DIR = "downloades"
+DOWNLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "downloades")
 CACHE_DIR = os.path.join(DOWNLOAD_DIR, ".cache")
 
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
@@ -76,9 +76,33 @@ def _retry(fn, attempts: int = 3, delay: float = 2.0):
     raise last_exc  # type: ignore[misc]
 
 
-def download_youtube_audio(url: str) -> str:
+def download_youtube_audio(url: str, progress_callback=None) -> str:
     """Download YouTube audio and return the WAV path."""
-    output_template = os.path.join(DOWNLOAD_DIR, "%(title)s.%(ext)s")
+    output_template = os.path.join(DOWNLOAD_DIR, "%(id)s.%(ext)s")
+    last_update = 0.0
+
+    def report(message):
+        if progress_callback:
+            progress_callback(message)
+
+    def download_progress(event):
+        nonlocal last_update
+        now = time.monotonic()
+        if event.get("status") == "downloading" and now - last_update >= 1:
+            last_update = now
+            downloaded = event.get("downloaded_bytes", 0)
+            total = event.get("total_bytes") or event.get("total_bytes_estimate")
+            detail = f"{downloaded / 1048576:.1f} MB"
+            if total:
+                detail += f" / {total / 1048576:.1f} MB ({downloaded / total:.0%})"
+            speed = event.get("speed")
+            if speed:
+                detail += f" at {speed / 1048576:.2f} MB/s"
+            report(f"Downloading audio: {detail}")
+        elif event.get("status") == "finished":
+            report("Download complete. Converting audio to mono 16 kHz WAV…")
+
+    report(f"Preparing audio download. Save folder: {DOWNLOAD_DIR}")
     ydl_opts = {
         "format": "bestaudio/best",
         "outtmpl": output_template,
@@ -88,14 +112,20 @@ def download_youtube_audio(url: str) -> str:
             "preferredquality": "192",
         }],
         "quiet": True,
+        "noplaylist": True,
+        "socket_timeout": 30,
+        "progress_hooks": [download_progress],
+        "postprocessor_args": {"ExtractAudio+ffmpeg_o": ["-ac", "1", "-ar", "16000"]},
     }
 
     def _download():
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
             filename = ydl.prepare_filename(info)
-            for ext in (".webm", ".m4a", ".opus", ".mp4"):
-                filename = filename.replace(ext, ".wav")
+            filename = os.path.splitext(filename)[0] + ".wav"
+            if not os.path.isfile(filename) or os.path.getsize(filename) == 0:
+                raise RuntimeError(f"Download did not produce the expected WAV: {filename}")
+            report(f"Audio saved: {filename}")
             return filename
 
     return _retry(_download)
@@ -217,11 +247,11 @@ def cleanup_converted(wav_path: str) -> None:
 
 # Prepare input
 
-def process_input(source: str, language: str = "english") -> List[Dict[str, Any]]:
+def process_input(source: str, language: str = "english", progress_callback=None) -> List[Dict[str, Any]]:
     """Convert input audio and prepare the chunks required by the chosen engine."""
     if source.startswith("http://") or source.startswith("https://"):
         print("Detected YouTube URL — downloading audio…")
-        wav_path = download_youtube_audio(source)
+        wav_path = download_youtube_audio(source, progress_callback=progress_callback)
     else:
         print("Detected local file — converting to WAV…")
         wav_path = convert_to_wav(source)
