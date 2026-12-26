@@ -3,60 +3,31 @@
 from __future__ import annotations
 
 import re
-from typing import List, TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from core.transcriber import TranscriptSegment
+WINDOW_SECONDS = 30
+_TIMESTAMP = re.compile(r"^\[(\d{2,}):(\d{2}):(\d{2})\.(\d+)\]\s*")
 
 
-def compress_timestamped_transcript(
-    timestamped_text: str,
-    char_limit: int = 20_000,
-) -> str:
-    """Shorten timestamps, merge lines, and limit transcript length."""
-    lines = timestamped_text.strip().splitlines()
-
-    parsed = []
-    pattern = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\.\d+\]\s*(.*)")
-    for line in lines:
-        m = pattern.match(line.strip())
-        if m:
-            h, mi, s, text = m.groups()
-            total_min = int(h) * 60 + int(mi)
-            ts = f"{total_min:02d}:{s}"
-            parsed.append((ts, text.strip()))
-        elif line.strip():
-            # Keep continuation lines with the previous timestamp.
-            if parsed:
-                prev_ts, prev_txt = parsed[-1]
-                parsed[-1] = (prev_ts, prev_txt + " " + line.strip())
-            else:
-                parsed.append(("00:00", line.strip()))
-
-    if not parsed:
-        # If timestamps are missing, cap the original text.
-        return timestamped_text[:char_limit]
-
-    # Keep one timestamp for the merged transcript.
-    merged: List[tuple] = []
-    for ts, text in parsed:
-        if merged:
-            merged[-1] = (merged[-1][0], merged[-1][1] + " " + text)
-        else:
-            merged.append((ts, text))
-
-    result_lines = [f"[{ts}] {text}" for ts, text in merged]
-    result = "\n".join(result_lines)
-
-    if len(result) > char_limit:
-        result = result[:char_limit]
-        # Avoid cutting off the last word when possible.
-        last_newline = result.rfind("\n")
-        if last_newline > char_limit * 0.8:
-            result = result[:last_newline]
-        result += "\n[... transcript truncated for length ...]"
-
-    return result
+def compress_timestamped_transcript(timestamped_text: str, window_seconds: int = WINDOW_SECONDS) -> str:
+    """Keep the first segment start in each window and all spoken text in order."""
+    if window_seconds <= 0:
+        raise ValueError("window_seconds must be positive")
+    groups = []
+    anchor = None
+    for line in timestamped_text.splitlines():
+        match = _TIMESTAMP.match(line)
+        if not match:
+            if line.strip():
+                groups.append([line])
+                anchor = None
+            continue
+        hours, minutes, seconds, fraction = match.groups()
+        start = int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+        instant = start + float("0." + fraction)
+        if anchor is None or not anchor <= instant < anchor + window_seconds:
+            anchor = start
+            groups.append([f"[{start // 60:02d}:{start % 60:02d}]"])
+        groups[-1].append(line[match.end():])
+    return "\n".join(" ".join(group) for group in groups)
 
 
 def plain_transcript_capped(transcript: str, char_limit: int = 20_000) -> str:

@@ -153,9 +153,14 @@ Topic summaries:
 
 def _build_minutes(topic_summaries: List[Tuple[str, str]]) -> str:
     combined = "\n\n".join(f"### {t}\n{s}" for t, s in topic_summaries)
-    # Keep the prompt within the model's input limit.
-    combined = combined[:LLM_INPUT_CHAR_CAP]
+    if len(combined) > LLM_INPUT_CHAR_CAP:
+        # Keep all sections, even when minutes need multiple requests.
+        parts = _split(combined, size=LLM_INPUT_CHAR_CAP, overlap=0)
+        return "\n\n".join(_minutes_for_part(part) for part in parts)
+    return _minutes_for_part(combined)
 
+
+def _minutes_for_part(combined: str) -> str:
     llm = get_summarizer_llm()
     chain = (
         RunnablePassthrough()
@@ -174,7 +179,7 @@ def _build_minutes(topic_summaries: List[Tuple[str, str]]) -> str:
 
 def summarize(transcript: str) -> str:
     """Create structured meeting minutes from a transcript."""
-    compressed = compress_timestamped_transcript(transcript, char_limit=LLM_INPUT_CHAR_CAP)
+    compressed = compress_timestamped_transcript(transcript)
 
     print("[summarizer] Segmenting into topics…")
     topics = segment_into_topics(compressed)
