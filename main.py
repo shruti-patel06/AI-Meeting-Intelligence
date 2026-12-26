@@ -17,12 +17,7 @@ from core.transcriber import (
     segments_to_timestamped_text,
 )
 from core.summarizer import summarize, generate_title
-from core.extractor import (
-    extract_action_items,
-    extract_key_decisions,
-    extract_questions,
-    MeetingExtractions,
-)
+from core.extractor import extract_all
 from core.rag_engine import build_rag_chain, ask_question
 
 
@@ -51,7 +46,8 @@ def run_pipeline(
 
     # Prepare the audio.
     update("Processing input and downloading audio…", 0.05)
-    chunks = process_input(source, language=language)
+    chunks = process_input(source, language=language,
+                           progress_callback=lambda message: update(message, 0.05))
     if not chunks:
         raise ValueError("No audio chunks were generated from the input.")
 
@@ -60,6 +56,7 @@ def run_pipeline(
     segments = transcribe_all(
         chunks,
         language=language,
+        progress_callback=lambda message: update(message, 0.20),
     )
 
     if not segments:
@@ -85,17 +82,15 @@ def run_pipeline(
     update("Generating structured meeting minutes…", 0.48)
     summary = summarize(timestamped_transcript)
 
-    # Extract action items.
-    update("Extracting action items…", 0.62)
-    action_items = extract_action_items(transcript)
-
-    # Extract decisions.
-    update("Extracting key decisions…", 0.72)
-    key_decisions = extract_key_decisions(transcript)
-
-    # Find unanswered questions.
-    update("Identifying unresolved questions…", 0.82)
-    open_questions = extract_questions(transcript)
+    # Extract all meeting insights together.
+    update("Extracting actions, decisions and questions…", 0.62)
+    extractions = extract_all(
+        timestamped_transcript,
+        progress_callback=lambda message: update(message, 0.62),
+    )
+    action_items = extractions.action_items
+    key_decisions = extractions.key_decisions
+    open_questions = extractions.open_questions
 
     # Build the meeting's search index.
     update("Building vector database and initialising RAG…", 0.92)
@@ -124,6 +119,7 @@ def run_pipeline(
         "rag_chain": rag_chain,
         "video_url": video_url,
         "processing_time_sec": elapsed,
+        "warnings": extractions.warnings,
     }
 
 
@@ -145,6 +141,8 @@ if __name__ == "__main__":
         print(f"⏱️   Processed in:   {result['processing_time_sec']}s")
 
         print(f"\n📋  Summary:\n{result['summary']}")
+        for warning in result.get("warnings", []):
+            print(f"WARNING: {warning}")
 
         print("\n✅  Action Items:")
         for item in result["action_items"]:

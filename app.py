@@ -147,6 +147,10 @@ def _build_report(result: dict) -> str:
     lines.append(f"Processed in: {result.get('processing_time_sec', '—')}s")
     lines.append("")
 
+    for warning in result.get("warnings", []):
+        lines.append(f"WARNING: {warning}")
+    lines.append("")
+
     lines.append("SUMMARY")
     lines.append("-" * 60)
     lines.append(result["summary"])
@@ -239,10 +243,11 @@ if st.session_state.result is None:
 
                 progress_bar = st.progress(0)
                 status = st.status("Initialising pipeline…", expanded=True)
+                live_status = st.empty()
 
                 def _cb(message, progress):
                     progress_bar.progress(progress)
-                    status.write(f"⚙️  {message}")
+                    live_status.info(message)
 
                 try:
                     result = run_pipeline(
@@ -298,7 +303,12 @@ if st.session_state.result is None:
 else:
     result = st.session_state.result
 
-    st.success("Meeting analysis complete")
+    if result.get("warnings"):
+        st.warning("Analysis finished with limitations. Review the warnings below.")
+        for warning in result["warnings"]:
+            st.warning(warning)
+    else:
+        st.success("Meeting analysis complete")
     st.title(result["title"])
 
     # Metrics row
